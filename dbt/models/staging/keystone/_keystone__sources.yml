@@ -1,0 +1,279 @@
+version: 2
+
+sources:
+  - name: keystone
+    description: |
+      Keystone/Symitar core banking system replicated from DB2 via Airbyte.
+      In production: Snowflake schema populated by Airbyte.
+      In local dev: DuckDB schema populated by `dbt seed`.
+    database: "{{ env_var('KEYSTONE_SOURCE_DATABASE', target.database) }}"
+    schema: "{{ var('keystone_source_schema', 'raw') }}"
+    loader: airbyte
+
+    tables:
+      - name: person
+        description: One row per member or associated person.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            description: PK — Keystone internal identity
+            tests: [unique, not_null]
+          - name: last_fm_date
+            description: Last file maintenance date — used as snapshot updated_at
+
+      - name: person_type
+        description: Lookup table for person categories.
+        freshness: null
+
+      - name: account
+        description: One row per account. An account is the container for shares and loans.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+          - name: primary_person_serial
+            tests: [not_null]
+
+      - name: ac_person_link
+        description: Non-primary account relationships (joint owners, beneficiaries, etc.)
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+
+      - name: share
+        description: |
+          Deposit products (savings, checking, money market).
+          STORED_ACCESS_KEY is the join key to MONETARY.TARGET_ACCESS_KEY when
+          TARGET_CATEGORY = 'S'.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+          - name: stored_access_key
+            tests: [unique, not_null]
+
+      - name: loan
+        description: |
+          Loan products.
+          STORED_ACCESS_KEY is the join key to MONETARY.TARGET_ACCESS_KEY when
+          TARGET_CATEGORY = 'L'.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+          - name: stored_access_key
+            tests: [unique, not_null]
+
+      - name: sh_type
+        description: Share product type lookup.
+        freshness: null
+
+      - name: ln_type
+        description: Loan product type lookup.
+        freshness: null
+
+      - name: branch
+        description: Branch lookup (~20 rows).
+        freshness: null
+
+      - name: "user"
+        description: User (teller/system user) lookup (~500 rows).
+        freshness: null
+
+      - name: "transaction"
+        description: |
+          Transaction header. Parent of MONETARY.
+          Filter STATUS='P' for posted transactions.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: monetary
+        description: |
+          Core financial transaction fact. 61M rows.
+          CRITICAL: SOURCE is case-sensitive. 'a'=ACH, 'A'=ATM.
+          Join to SHARE/LOAN via TARGET_ACCESS_KEY = STORED_ACCESS_KEY.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      # ── Loan Application chain ────────────────────────────────────────────
+      - name: app
+        description: |
+          Loan/membership application header (~455K rows).
+          Parent of APPLICANT and LOAN_REQUEST.
+          WITHDRAWN_INDICATOR = 'Y' means the applicant withdrew before a decision.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: app_type
+        description: Application type lookup (~16 rows). Airbyte full-refresh.
+        freshness: null
+
+      - name: applicant
+        description: |
+          Applicant records (1+ per APP, ~541K rows).
+          ORDINAL = 0 is the primary applicant.
+          SOURCE_PERSON_SERIAL links to the existing PERSON record when known.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: loan_request
+        description: |
+          Loan request per application (1+ per APP, ~219K rows).
+          Contains the requested amount, rate, credit score, and approval outcome.
+          APPROVED_LOAN_SERIAL is populated when the loan was funded.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: decision
+        description: |
+          Decision record per loan request (1+ per LOAN_REQUEST, ~213K rows).
+          ORDINAL = 0 is the primary decision.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: decision_type
+        description: Decision type lookup (~17 rows). Airbyte full-refresh.
+        freshness: null
+
+      - name: adverse_action_reason
+        description: |
+          Adverse action reasons per decision (1+ per DECISION, ~110K rows).
+          ORDINAL = 0 is the primary reason. Only present on denied/counter-offer decisions.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: adverse_action_reason_type
+        description: Adverse action reason type lookup (~38 rows). Airbyte full-refresh.
+        freshness: null
+
+      - name: credit_pull
+        description: |
+          Credit bureau pull records referenced by APPLICANT.CREDIT_PULL_SERIAL.
+          BUREAU is a variable-length code (e.g. 'X'=Experian, 'XCP'=Experian Credit Profile).
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      # ── Lookup tables for dashboards ───────────────────────────────────────
+      - name: account_close_reason
+        description: Account close reason lookup (~45 rows). Airbyte full-refresh.
+        freshness: null
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: sh_ytd
+        description: |
+          Share year-to-date totals (1 per share per tax year, ~1M rows).
+          DIVIDEND is the YTD dividend amount used for Cost of Funds calculations.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: app_channel
+        description: |
+          Application channel lookup (~5 rows). Airbyte full-refresh.
+          Maps to Physical Branch, Member Connect, Online, Indirect, Mobile.
+        freshness: null
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      # ── Debt Protection (Loan Debt Protection report) ──────────────────────
+      - name: ln_life_insurance
+        description: Life insurance product lookup (~11 active products). Airbyte full-refresh.
+        freshness: null
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: ln_disability_insurance
+        description: Disability insurance product lookup. Airbyte full-refresh.
+        freshness: null
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: fm_action
+        description: |
+          File maintenance action audit log. One row per change event on any Keystone record.
+          OPERATION: I=Insert, U=Update, D=Delete.
+          PARENT_SERIAL links to TRANSACTION.SERIAL.
+          TARGET_SERIAL is the PK of the modified record (e.g. LOAN.SERIAL).
+          Used to identify debt protection added after loan origination.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]
+
+      - name: fm_field
+        description: |
+          File maintenance field detail. One row per column changed within an FM_ACTION.
+          PARENT_SERIAL links to FM_ACTION.SERIAL.
+          OLD_CONTENTS / NEW_CONTENTS store varchar representations of before/after values.
+        loaded_at_field: last_fm_date
+        freshness:
+          warn_after:  {count: 2,  period: hour}
+          error_after: {count: 6,  period: hour}
+        columns:
+          - name: serial
+            tests: [unique, not_null]

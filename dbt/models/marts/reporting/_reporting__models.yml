@@ -1,0 +1,147 @@
+version: 2
+
+models:
+  - name: rpt_retail_share_activity
+    description: |
+      IDL-25-23: Retail share activity. One row per SHARE record with
+      virtual branch resolution, share type category, and close reason.
+      Supports Branch tab, Employee tab, and close reason bar chart.
+    columns:
+      - name: share_serial
+        tests: [unique, not_null]
+      - name: sh_type_category
+        description: "Checking, Savings, or Certificate"
+      - name: effective_branch_name
+        description: "Virtual branch name after IMS/Narmi/TCI/Infuzion mapping"
+
+  - name: rpt_retail_loan_activity
+    description: |
+      IDL-25-23: Retail loan activity. One row per LOAN record with
+      virtual branch resolution and loan type category.
+      Supports Branch tab, Employee tab, and loan count bar chart.
+    columns:
+      - name: loan_serial
+        tests: [unique, not_null]
+      - name: ln_type_category
+        description: "Consumer Direct, Consumer Indirect, Commercial, Credit Card, LOC, etc."
+      - name: effective_branch_name
+        description: "Virtual branch name after IMS/Narmi/TCI/Infuzion mapping"
+
+  - name: rpt_share_progression
+    description: |
+      IDL-25-24.1: Share progression. One row per SHARE with YTD dividend
+      data and CD maturity information. Excludes IRA and Second Chance Checking.
+      Supports Cost of Funds KPI and maturing CDs bar chart.
+    columns:
+      - name: share_serial
+        tests: [unique, not_null]
+      - name: is_maturing_cd
+        description: "TRUE when the share is a CD with a future maturity date"
+
+  - name: rpt_new_money
+    description: |
+      New money dashboard. One row per new share opening event.
+      Ported from analytics.new_money_report_v + analytics.new_money_v
+      (data-lake-queries, feature/matview-usage).
+      Includes virtual branch resolution and account-level branch overrides
+      (MDM+Online → Whitehaven; specific accounts → Collierville/sgwyn).
+      30/60/90-day avg balance columns are scaffolded as NULL pending
+      fact_daily_balance implementation. See PORTING_NOTES.md.
+    columns:
+      - name: share_serial
+        tests: [unique, not_null]
+      - name: new_money_date
+        description: "open_date for regular shares; original_date for certificates"
+        tests: [not_null]
+      - name: branch_adjusted
+        description: "Effective branch after account-level and virtual-branch overrides"
+      - name: processor_adjusted
+        description: "Effective processor username after account-level overrides"
+      - name: is_system_user
+        description: "TRUE for automated/batch usernames — filter out for branch reporting"
+
+  - name: rpt_credit_cards
+    description: |
+      Credit card loan portfolio. One row per LOAN where ln_type_category = 'Credit Card'.
+      Ported from analytics.credit_cards_v (data-lake-queries, feature/matview-usage).
+      Omits fm_username (FM_ACTION not yet Airbyte-sourced). See PORTING_NOTES.md.
+    columns:
+      - name: loan_serial
+        tests: [unique, not_null]
+      - name: ln_type_category_code
+        description: "Should always be 'CC' for this model"
+      - name: score_category
+        description: "Decoded credit bureau model name (e.g. Equifax Beacon 5.0)"
+
+  - name: rpt_account_closures
+    description: |
+      Closed share dashboard. One row per closed SHARE within last 3 years.
+      Ported from analytics.account_closures_dashboard_v (data-lake-queries, feature/matview-usage).
+      Omits branch.region / branch.channel_type (not in raw Keystone data).
+      See PORTING_NOTES.md.
+    columns:
+      - name: share_serial
+        tests: [unique, not_null]
+      - name: close_reason_description
+        description: "Account-level close reason; 'No Reason Specified' when NULL"
+      - name: account_lifespan_category
+        description: "0-30 days / 31-90 days / 91-365 days / 1+ years"
+
+  - name: rpt_finance_certificates
+    description: |
+      CD maturity schedule and balance summary.
+      Grain: one row per (maturity_month, sh_type_description, maturity_type).
+      Ported from analytics.finance_certificates_dashboard_v (data-lake-queries, feature/matview-usage).
+      cost_of_funds_rate is NULL pending monthly dividend amortization approach.
+      maturity_last_date (rolled-over CDs) is not available from raw Keystone data.
+      See PORTING_NOTES.md.
+    columns:
+      - name: maturity_type
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['PAST', 'FUTURE']
+      - name: maturing_cd_count
+        description: "Count of CDs maturing in report_month"
+      - name: cost_of_funds_rate
+        description: "NULL — scaffolded pending SH_YTD monthly amortization implementation"
+
+  - name: rpt_consumer_lending
+    description: |
+      IDL-25-25: Consumer lending activity. One row per LOAN_REQUEST,
+      scoped to Consumer Direct (CD) and Consumer Unsecured (CU) only.
+      Supports apps received, approved/denied, and funded charts.
+    columns:
+      - name: loan_request_serial
+        tests: [unique, not_null]
+      - name: channel_description
+        description: "Physical Branch, Member Connect, Online, etc."
+      - name: is_funded
+        description: "TRUE when the loan request was funded (approved_loan_serial IS NOT NULL)"
+
+  - name: rpt_loan_debt_protection
+    description: |
+      Loan debt protection portfolio. One row per debt-protection event.
+      Ported from analytics.loan_debt_protection_v (data-lake-queries, feature/matview-usage).
+      Two legs unioned:
+        PurchasedAfterLoan — protection added post-origination via FM_ACTION update
+          on LOAN.LIFE_INSURANCE_SERIAL; trans_date = transaction.posting_date.
+        PurchasedWithLoan  — protection present at origination via loan.life_insurance_serial
+          or loan.disability_insurance_serial; trans_date = loan.open_date.
+      A single loan can appear in both legs.
+      Type serials 2211, 2204-2209, 404 use credit_limit; all others use original_balance.
+      Confirm these serials are still current in production before deploying.
+    columns:
+      - name: loan_serial
+        description: "FK to stg_keystone__loan — not unique due to PurchasedAfterLoan + PurchasedWithLoan overlap"
+        tests: [not_null]
+      - name: insert_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['PurchasedAfterLoan', 'PurchasedWithLoan']
+      - name: debt_protection
+        description: "Life or disability product description; 'NA' when both products present"
+      - name: loan_amount
+        description: "credit_limit for revolving types; original_balance for all others"

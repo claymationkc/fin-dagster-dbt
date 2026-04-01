@@ -1,0 +1,162 @@
+version: 2
+
+seeds:
+  - name: person
+    description: |
+      Raw PERSON table seed for local development.
+      Includes 6 members + 1 non-member.
+      Jane Doe (SERIAL=1) will be updated in SCD2 tests — her LAST_FM_DATE is bumped.
+    config:
+      column_types:
+        SERIAL: bigint
+        TYPE_SERIAL: bigint
+        CLOSE_DATE: date
+        LAST_FM_DATE: date
+
+  - name: person_type
+    config:
+      column_types:
+        SERIAL: bigint
+
+  - name: account
+    config:
+      column_types:
+        SERIAL: bigint
+        PRIMARY_PERSON_SERIAL: bigint
+        BRANCH_SERIAL: bigint
+        OPEN_DATE: date
+        CLOSE_DATE: date
+        LAST_FM_DATE: date
+
+  - name: ac_person_link
+    config:
+      column_types:
+        SERIAL: bigint
+        ACCOUNT_SERIAL: bigint
+        PERSON_SERIAL: bigint
+
+  - name: sh_type
+    config:
+      column_types:
+        SERIAL: bigint
+
+  - name: ln_type
+    config:
+      column_types:
+        SERIAL: bigint
+
+  - name: share
+    config:
+      column_types:
+        SERIAL: bigint
+        PARENT_SERIAL: bigint
+        TYPE_SERIAL: bigint
+        BALANCE: "decimal(16,2)"
+        OPENING_BALANCE: "decimal(16,2)"
+        ORIGINAL_AMOUNT: "decimal(16,2)"
+        ORIGINAL_DATE: date
+        OPEN_DATE: date
+        CLOSE_DATE: date
+        MATURITY_DATE: date
+        LAST_FM_DATE: date
+
+  - name: loan
+    config:
+      column_types:
+        SERIAL: bigint
+        PARENT_SERIAL: bigint
+        BRANCH_SERIAL: bigint
+        TYPE_SERIAL: bigint
+        APPLICATION_SERIAL: bigint
+        BALANCE: "decimal(16,2)"
+        ORIGINAL_BALANCE: "decimal(16,2)"
+        INTEREST_RATE: "decimal(8,5)"
+        OPEN_DATE: date
+        CLOSE_DATE: date
+        ORIGINAL_FUNDING_DATE: date
+        PAYMENT_DUE_DATE: date
+        LAST_FM_DATE: date
+        PAYMENT_COUNT_DQ_30_TO_59: integer
+        PAYMENT_COUNT_DQ_60_TO_89: integer
+        PAYMENT_COUNT_DQ_90_TO_119: integer
+        PAYMENT_COUNT_DQ_120_AND_UP: integer
+        PROCESSOR_USER_SERIAL: bigint
+        OPENED_BY_USER_SERIAL: bigint
+        LIFE_INSURANCE_SERIAL: bigint
+        DISABILITY_INSURANCE_SERIAL: bigint
+
+  - name: branch
+    config:
+      column_types:
+        SERIAL: bigint
+        LAST_FM_DATE: date
+
+  - name: "user"
+    config:
+      column_types:
+        SERIAL: bigint
+        LAST_FM_DATE: date
+
+  - name: "transaction"
+    config:
+      column_types:
+        SERIAL: bigint
+        BRANCH_SERIAL: bigint
+        USER_SERIAL: bigint
+        POSTING_DATE: date
+        EFFECTIVE_DATE: date
+
+  - name: monetary
+    config:
+      column_types:
+        SERIAL: bigint
+        PARENT_SERIAL: bigint
+        EFFECTIVE_DATE: date
+        TRANSFER_OPTION: varchar
+        SUB_CATEGORY: varchar
+        PRINCIPAL: "decimal(16,2)"
+        INTEREST: "decimal(16,2)"
+        IMPOUND: "decimal(16,2)"
+        LATE_FEE: "decimal(16,2)"
+        OTHER_CHARGES: "decimal(16,2)"
+        FEE: "decimal(16,2)"
+        NEW_BALANCE: "decimal(16,2)"
+
+  - name: ln_life_insurance
+    description: Life insurance product lookup for debt protection reporting.
+    config:
+      column_types:
+        SERIAL: bigint
+        LAST_FM_DATE: date
+
+  - name: ln_disability_insurance
+    description: Disability insurance product lookup for debt protection reporting.
+    config:
+      column_types:
+        SERIAL: bigint
+        LAST_FM_DATE: date
+
+  - name: fm_action
+    description: |
+      File maintenance action audit log. One row per field-level change event.
+      OPERATION: I=Insert, U=Update, D=Delete.
+      TABLE_NAME identifies which Keystone table was modified.
+      TARGET_SERIAL is the PK of the modified record.
+      PARENT_SERIAL links to TRANSACTION.SERIAL.
+    config:
+      column_types:
+        SERIAL: bigint
+        PARENT_SERIAL: bigint
+        TARGET_SERIAL: bigint
+        POSTING_DATE: date
+        LAST_FM_DATE: date
+
+  - name: fm_field
+    description: |
+      File maintenance field detail. One row per column changed within an FM_ACTION.
+      PARENT_SERIAL links to FM_ACTION.SERIAL.
+      OLD_CONTENTS / NEW_CONTENTS are varchar representations of the before/after values.
+    config:
+      column_types:
+        SERIAL: bigint
+        PARENT_SERIAL: bigint

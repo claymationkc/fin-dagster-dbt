@@ -1,0 +1,34 @@
+# Dagster instance configuration.
+#
+# For local dev the defaults (SQLite run storage, local compute logs) are fine.
+# Uncomment and fill in the sections below when deploying to a server.
+
+# run_storage:
+#   module: dagster_postgres.run_storage
+#   class: PostgresRunStorage
+#   config:
+#     postgres_db:
+#       hostname: { { env POSTGRES_HOST } }
+#       username: { { env POSTGRES_USER } }
+#       password: { { env POSTGRES_PASSWORD } }
+#       db_name:  dagster
+
+# event_log_storage:
+#   module: dagster_postgres.event_log
+#   class: PostgresEventLogStorage
+#   config:
+#     postgres_db:
+#       hostname: { { env POSTGRES_HOST } }
+#       username: { { env POSTGRES_USER } }
+#       password: { { env POSTGRES_PASSWORD } }
+#       db_name:  dagster
+
+# schedule_storage:
+#   module: dagster_postgres.schedule_storage
+#   class: PostgresScheduleStorage
+#   config:
+#     postgres_db:
+#       hostname: { { env POSTGRES_HOST } }
+#       username: { { env POSTGRES_USER } }
+#       password: { { env POSTGRES_PASSWORD } }
+#       db_name:  dagster

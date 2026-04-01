@@ -1,0 +1,285 @@
+version: 2
+
+models:
+  - name: fact_monetary
+    description: |
+      Core financial transaction fact — one row per MONETARY record.
+      61M rows in production. Incrementally loaded by posting_date watermark
+      with a {{ var('incremental_lookback_days') }}-day lookback for late arrivals.
+
+      CRITICAL: source_code is case-sensitive ('a'=ACH, 'A'=ATM).
+      The STORED_ACCESS_KEY join resolves target_access_key to the actual
+      share or loan that received/sent the funds. Unresolvable rows are
+      flagged with is_unresolvable_access_key = TRUE.
+
+      FK relationships:
+        person_serial → dim_person.person_serial
+        branch_serial → dim_branch.branch_serial
+        user_serial   → dim_user.user_serial
+        posting_date  → dim_date.date_key
+    columns:
+      - name: monetary_serial
+        description: PK — unique per financial transaction line.
+        tests: [unique, not_null]
+
+      - name: transaction_serial
+        tests: [not_null]
+
+      - name: posting_date
+        tests: [not_null]
+
+      - name: person_serial
+        description: FK to dim_person.person_serial (may be null for unresolvable access keys).
+
+      - name: branch_serial
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_branch')
+                field: branch_serial
+
+      - name: user_serial
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_user')
+                field: user_serial
+
+      - name: target_category_code
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['S', 'L']
+
+      - name: source_code
+        description: |
+          Case-sensitive source channel code.
+          'a' (lowercase) = ACH, 'A' (uppercase) = ATM.
+        tests: [not_null]
+
+      - name: category_code
+        tests: [not_null]
+
+      - name: total_amount
+        tests: [not_null]
+
+      - name: is_unresolvable_access_key
+        description: |
+          TRUE when target_access_key does not match any SHARE.stored_access_key
+          or LOAN.stored_access_key. Should be 0% in a healthy load.
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "= FALSE"
+              config:
+                severity: warn   # warn rather than error — investigate but don't block pipeline
+
+    meta:
+      elementary:
+        anomaly_detection:
+          - type: volume
+            sensitivity: 3
+          - type: freshness
+            sensitivity: 2
+          - type: schema_change
+
+  - name: fact_daily_balance
+    description: |
+      Daily balance snapshot fact — one row per (product_type_code, product_serial, balance_date).
+
+      Covers shares (product_type_code = 'S') and loans ('L') in one unified table.
+      Loan-specific columns (interest_rate, delinquency_bucket) are NULL for shares.
+
+      Closed product behavior: a product appears for every day it was open,
+      including its closing day, but NOT after. No accumulating $0 rows post-close.
+
+      Materialization strategy:
+        Full refresh  → reconstructs history from snap_share + snap_loan + date spine.
+        Incremental   → appends CURRENT_DATE balances from staging (daily runs).
+
+      FK relationships:
+        balance_date  → dim_date.date_key
+        person_serial → dim_person.person_serial
+    columns:
+      - name: balance_date
+        description: The date this balance snapshot was captured.
+        tests: [not_null]
+
+      - name: product_type_code
+        description: "'S' = Share (deposit), 'L' = Loan."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['S', 'L']
+
+      - name: product_serial
+        description: PK component — raw Keystone serial for the share or loan.
+        tests: [not_null]
+
+      - name: person_serial
+        description: FK to dim_person.person_serial (primary account holder).
+        tests: [not_null]
+
+      - name: balance
+        description: Authoritative balance as of balance_date, sourced directly from Keystone.
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+
+      - name: is_closed
+        description: TRUE if the product was closed as of balance_date.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: delinquency_bucket
+        description: |
+          Worst-case delinquency bucket for loans (NULL for shares).
+          Values: Current / 30-59 Days / 60-89 Days / 90-119 Days / 120+ Days
+
+    meta:
+      elementary:
+        anomaly_detection:
+          - type: volume
+            sensitivity: 3
+          - type: freshness
+            sensitivity: 2
+          - type: schema_change
+
+  - name: fact_loan_application
+    description: |
+      Loan application fact — one row per LOAN_REQUEST record (~219K rows in production).
+      Incrementally loaded; watermark on loan_request.last_fm_date to capture updates
+      at any stage of the application lifecycle (application, decision, funding, withdrawal).
+
+      Chain: APP → LOAN_REQUEST (grain) → DECISION (ORDINAL=0) → ADVERSE_ACTION_REASON (ORDINAL=0)
+      Side join: APP → APPLICANT (ORDINAL=0) → CREDIT_PULL
+
+      Multiple loan requests per application are preserved as separate fact rows
+      (loan_request_ordinal distinguishes them within an app).
+
+      FK relationships:
+        person_serial                     → dim_person.person_serial
+        branch_serial                     → dim_branch.branch_serial
+        opened_by_user_serial             → dim_user.user_serial
+        decision_maker_user_serial        → dim_user.user_serial
+        approval_officer_serial           → dim_user.user_serial
+        app_type_serial                   → dim_app_type.app_type_serial
+        ln_type_serial                    → dim_loan_type.ln_type_serial
+        decision_type_serial              → dim_decision_type.decision_type_serial
+        adverse_action_reason_type_serial → dim_adverse_action_reason_type.adverse_action_reason_type_serial
+        application_date / decision_date / approval_date → dim_date.date_key
+    columns:
+      - name: loan_request_serial
+        description: PK — unique per loan request.
+        tests: [unique, not_null]
+
+      - name: app_serial
+        description: FK to the parent application.
+        tests: [not_null]
+
+      - name: application_date
+        description: Date the application was submitted.
+        tests: [not_null]
+
+      - name: person_serial
+        description: |
+          FK to dim_person.person_serial (primary applicant's existing member record).
+          NULL when the applicant is not a current member or source_person_serial is unset.
+
+      - name: branch_serial
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_branch')
+                field: branch_serial
+
+      - name: opened_by_user_serial
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_user')
+                field: user_serial
+
+      - name: app_type_serial
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_app_type')
+                field: app_type_serial
+
+      - name: ln_type_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_loan_type')
+                field: ln_type_serial
+
+      - name: decision_type_serial
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_decision_type')
+                field: decision_type_serial
+
+      - name: credit_limit
+        description: Requested loan amount / credit limit.
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0 OR credit_limit IS NULL"
+
+      - name: credit_score
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0 OR credit_score IS NULL"
+
+      - name: interest_rate
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0 OR interest_rate IS NULL"
+
+      - name: is_approved
+        description: TRUE when approved_loan_serial is populated (loan was funded).
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: app_is_withdrawn
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: lr_is_withdrawn
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: last_fm_date
+        description: Last file maintenance date on the LOAN_REQUEST — used as incremental watermark.
+        tests: [not_null]
+
+    meta:
+      elementary:
+        anomaly_detection:
+          - type: volume
+            sensitivity: 3
+          - type: freshness
+            sensitivity: 2
+          - type: schema_change

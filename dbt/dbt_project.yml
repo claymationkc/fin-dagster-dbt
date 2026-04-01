@@ -1,0 +1,91 @@
+name: keystone_dbt
+version: "1.0.0"
+config-version: 2
+
+profile: keystone_dbt
+
+# ── Path config ───────────────────────────────────────────────────
+model-paths:    ["models"]
+analysis-paths: ["analyses"]
+test-paths:     ["tests"]
+seed-paths:     ["seeds"]
+macro-paths:    ["macros"]
+snapshot-paths: ["snapshots"]
+docs-paths:     ["docs"]
+
+target-path:    "target"
+clean-targets:  ["target", "dbt_packages"]
+
+# ── Model defaults ────────────────────────────────────────────────
+models:
+  # Elementary uses Snowflake-specific SQL; disable its models on DuckDB (local dev).
+  elementary:
+    +enabled: "{{ target.type == 'snowflake' }}"
+
+  keystone_dbt:
+
+    staging:
+      +materialized: view
+      +schema: staging
+      +group: staging
+
+    intermediate:
+      +materialized: ephemeral
+      +schema: intermediate
+      +group: intermediate
+
+    marts:
+      dimensions:
+        +materialized: table
+        +schema: marts
+        +group: dimensions
+      facts:
+        +materialized: incremental
+        +schema: marts
+        +group: facts
+      reporting:
+        +materialized: table
+        +schema: reporting
+        +group: reporting
+
+# ── Snapshot defaults ─────────────────────────────────────────────
+snapshots:
+  keystone_dbt:
+    +target_schema: snapshots
+    +strategy: timestamp
+    +updated_at: last_fm_date
+
+# ── Seed config ───────────────────────────────────────────────────
+seeds:
+  keystone_dbt:
+    keystone:
+      +schema: raw   # seeds land in the same schema sources read from
+      +quote_columns: false
+
+# ── Test config ───────────────────────────────────────────────────
+tests:
+  keystone_dbt:
+    +severity: error
+    +store_failures: true
+    +schema: test_failures
+
+# ── Elementary on-run-end hook ────────────────────────────────────
+# Elementary uses Snowflake-specific SQL (DATEADD, etc.) and is not DuckDB-compatible.
+# Only run in production (Snowflake). Skip entirely for local dev (DuckDB).
+on-run-end:
+  - "{% if target.type == 'snowflake' %}{{ elementary.on_run_end() }}{% endif %}"
+
+# ── Vars ──────────────────────────────────────────────────────────
+vars:
+  # Override source schema per environment.
+  # In DuckDB dev this matches the seed schema; in Snowflake prod this is
+  # the Airbyte destination schema.
+  keystone_source_schema: "raw"
+
+  # Date spine bounds for dim_date
+  dim_date_start: "2015-01-01"
+  dim_date_end:   "2035-12-31"
+
+  # Lookback window in days for incremental fact loads
+  # (catches any late-arriving records from the source)
+  incremental_lookback_days: 3

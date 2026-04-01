@@ -1,0 +1,142 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Calendar date dimension spanning {{ var('dim_date_start') }} to {{ var('dim_date_end') }}.
+    columns:
+      - name: date_key
+        tests: [unique, not_null]
+      - name: calendar_year
+        tests: [not_null]
+      - name: is_weekend
+        tests: [not_null]
+
+  - name: dim_branch
+    description: Branch lookup. SCD Type 1 — overwritten on change.
+    columns:
+      - name: branch_serial
+        tests: [unique, not_null]
+
+  - name: dim_user
+    description: User lookup. SCD Type 1. is_system_user=true for automated users.
+    columns:
+      - name: user_serial
+        tests: [unique, not_null]
+      - name: username
+        tests: [unique, not_null]
+
+  - name: dim_share_type
+    description: Share (deposit) product type lookup. SCD Type 1.
+    columns:
+      - name: sh_type_serial
+        tests: [unique, not_null]
+
+  - name: dim_loan_type
+    description: Loan product type lookup. SCD Type 1.
+    columns:
+      - name: ln_type_serial
+        tests: [unique, not_null]
+
+  - name: dim_app_type
+    description: Application type lookup. SCD Type 1.
+    columns:
+      - name: app_type_serial
+        tests: [unique, not_null]
+
+  - name: dim_decision_type
+    description: |
+      Decision type lookup. SCD Type 1.
+      decision_type_category_code identifies approval vs. denial vs. counter-offer
+      for grouped reporting — more stable than joining on description text.
+    columns:
+      - name: decision_type_serial
+        tests: [unique, not_null]
+
+  - name: dim_adverse_action_reason_type
+    description: |
+      Adverse action reason type lookup. SCD Type 1.
+      hmda_denial_reason_code maps to HMDA Form denial reason codes.
+    columns:
+      - name: adverse_action_reason_type_serial
+        tests: [unique, not_null]
+
+  - name: dim_account_close_reason
+    description: Account close reason lookup (~45 rows). SCD Type 1. Used for IDL-25-23.
+    columns:
+      - name: close_reason_serial
+        tests: [unique, not_null]
+
+  - name: dim_app_channel
+    description: Application channel lookup (~5 rows). SCD Type 1. Used for IDL-25-25.
+    columns:
+      - name: app_channel_serial
+        tests: [unique, not_null]
+
+  - name: dim_person
+    description: |
+      Person dimension — SCD Type 2.
+
+      One row per (person_serial, version). Multiple rows exist when a person's
+      record changes (name, category, marketing opt-out, etc.).
+
+      Covers ALL person types — members, non-members, POA holders, beneficiaries, etc.
+      Use the `category` column to filter by person type.
+
+      person_version_key (dbt_scd_id) is the PK for this table.
+      person_serial is the natural key — use this for FK joins from fact tables.
+
+      To get current state: WHERE is_current_version = TRUE
+      To point-in-time as of date D:
+        WHERE valid_from <= D AND (valid_to > D OR valid_to IS NULL)
+
+      Account/share/loan aggregates are populated only on is_current_version=TRUE rows.
+    columns:
+      - name: person_version_key
+        description: Surrogate PK — unique per (person_serial, version).
+        tests: [unique, not_null]
+
+      - name: person_serial
+        description: Natural key — multiple rows per person when history exists.
+        tests:
+          - not_null
+          - assert_scd2_no_overlaps:
+              arguments:
+                valid_from_column: valid_from
+                valid_to_column:   valid_to
+
+
+      - name: valid_from
+        tests: [not_null]
+
+      - name: is_current_version
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: category_code
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['0', '1', '2', '3', '4']
+
+      - name: max_delinquency_bucket
+        tests:
+          - accepted_values:
+              arguments:
+                values: [null, 'Current', '30-59 Days', '60-89 Days', '90-119 Days', '120+ Days']
+
+      - name: total_share_balance
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0 OR total_share_balance IS NULL"
+
+    meta:
+      elementary:
+        # Monitor for anomalies on current-member count
+        anomaly_detection:
+          - type: volume
+            sensitivity: 3
+          - type: schema_change

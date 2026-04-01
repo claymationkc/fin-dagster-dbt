@@ -1,0 +1,348 @@
+version: 2
+
+models:
+  - name: stg_keystone__person
+    description: Staged PERSON records with decoded enums. One row per person/member.
+    columns:
+      - name: person_serial
+        tests: [unique, not_null]
+      - name: category_code
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['0', '1', '2', '3', '4']
+      - name: tin_type_code
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['S', 'E', 'I']
+      - name: gender_code
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['M', 'F', 'U', 'N']
+
+  - name: stg_keystone__account
+    description: Staged ACCOUNT records. Container for shares and loans.
+    columns:
+      - name: account_serial
+        tests: [unique, not_null]
+      - name: primary_person_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__person')
+                field: person_serial
+
+  - name: stg_keystone__ac_person_link
+    description: |
+      Non-primary account relationships (joint owners, beneficiaries, etc.)
+      relationship_role decodes CATEGORY: J=Joint Owner, B=Beneficiary, T=Trustee,
+      G=Guardian, P=Power of Attorney, C=Cosigner.
+    columns:
+      - name: ac_person_link_serial
+        tests: [unique, not_null]
+      - name: account_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__account')
+                field: account_serial
+      - name: person_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__person')
+                field: person_serial
+      - name: relationship_role_code
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['J', 'B', 'T', 'G', 'P', 'C']
+
+  - name: stg_keystone__share
+    description: |
+      Staged SHARE (deposit product) records.
+      stored_access_key is the join target for MONETARY.target_access_key
+      when target_category = 'S'.
+    columns:
+      - name: share_serial
+        tests: [unique, not_null]
+      - name: stored_access_key
+        tests: [unique, not_null]
+      - name: account_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__account')
+                field: account_serial
+
+  - name: stg_keystone__loan
+    description: |
+      Staged LOAN records.
+      stored_access_key is the join target for MONETARY.target_access_key
+      when target_category = 'L'.
+    columns:
+      - name: loan_serial
+        tests: [unique, not_null]
+      - name: stored_access_key
+        tests: [unique, not_null]
+      - name: account_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__account')
+                field: account_serial
+      - name: delinquency_bucket
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Current', '30-59 Days', '60-89 Days', '90-119 Days', '120+ Days']
+
+  - name: stg_keystone__transaction
+    description: |
+      Staged TRANSACTION records. Parent of MONETARY.
+      Downstream models should filter is_posted = true for analysis.
+    columns:
+      - name: transaction_serial
+        tests: [unique, not_null]
+      - name: transaction_status_code
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['P', 'V', 'H', 'D']
+
+  - name: stg_keystone__monetary
+    description: |
+      Staged MONETARY records. Core financial transaction grain.
+      CRITICAL: source_code is case-sensitive ('a'=ACH, 'A'=ATM).
+    columns:
+      - name: monetary_serial
+        tests: [unique, not_null]
+      - name: transaction_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__transaction')
+                field: transaction_serial
+      - name: target_category_code
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['S', 'L']
+      - name: source_code
+        tests:
+          - not_null
+          # No accepted_values test here — source codes grow over time.
+          # See singular test assert_fact_monetary_source_case_sensitivity.sql.
+
+  - name: stg_keystone__branch
+    description: Branch lookup table.
+    columns:
+      - name: branch_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__user
+    description: User (teller/system) lookup table.
+    columns:
+      - name: user_serial
+        tests: [unique, not_null]
+      - name: username
+        tests: [unique, not_null]
+
+  - name: stg_keystone__sh_type
+    description: Share product type lookup.
+    columns:
+      - name: sh_type_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__ln_type
+    description: Loan product type lookup.
+    columns:
+      - name: ln_type_serial
+        tests: [unique, not_null]
+
+  # ── Loan Application chain ─────────────────────────────────────────────────
+
+  - name: stg_keystone__app
+    description: |
+      Staged APP records. Application header — parent of APPLICANT and LOAN_REQUEST.
+      is_withdrawn = TRUE when the applicant withdrew before a decision was rendered.
+    columns:
+      - name: app_serial
+        tests: [unique, not_null]
+      - name: application_date
+        tests: [not_null]
+
+  - name: stg_keystone__app_type
+    description: Application type lookup.
+    columns:
+      - name: app_type_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__applicant
+    description: |
+      Staged APPLICANT records. One or more per APP.
+      ORDINAL = 0 is the primary applicant.
+      source_person_serial links to the member's PERSON record.
+    columns:
+      - name: applicant_serial
+        tests: [unique, not_null]
+      - name: app_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__app')
+                field: app_serial
+
+  - name: stg_keystone__loan_request
+    description: |
+      Staged LOAN_REQUEST records. One or more per APP.
+      is_approved = TRUE when approved_loan_serial is populated (loan was funded).
+    columns:
+      - name: loan_request_serial
+        tests: [unique, not_null]
+      - name: app_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__app')
+                field: app_serial
+      - name: credit_score
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0 OR credit_score IS NULL"
+
+  - name: stg_keystone__decision
+    description: |
+      Staged DECISION records. One or more per LOAN_REQUEST.
+      ORDINAL = 0 is the primary decision.
+    columns:
+      - name: decision_serial
+        tests: [unique, not_null]
+      - name: loan_request_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__loan_request')
+                field: loan_request_serial
+
+  - name: stg_keystone__decision_type
+    description: Decision type lookup.
+    columns:
+      - name: decision_type_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__adverse_action_reason
+    description: |
+      Staged ADVERSE_ACTION_REASON records. One or more per DECISION.
+      ORDINAL = 0 is the primary reason. Only present on denied/counter-offer decisions.
+    columns:
+      - name: adverse_action_reason_serial
+        tests: [unique, not_null]
+      - name: decision_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__decision')
+                field: decision_serial
+
+  - name: stg_keystone__adverse_action_reason_type
+    description: Adverse action reason type lookup.
+    columns:
+      - name: adverse_action_reason_type_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__credit_pull
+    description: |
+      Staged CREDIT_PULL records. Referenced by APPLICANT.credit_pull_serial.
+      credit_bureau is decoded from the variable-length bureau code.
+    columns:
+      - name: credit_pull_serial
+        tests: [unique, not_null]
+
+  # ── Dashboard lookup tables ─────────────────────────────────────────────
+
+  - name: stg_keystone__account_close_reason
+    description: Account close reason lookup (~45 rows). Used for IDL-25-23 bar chart.
+    columns:
+      - name: close_reason_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__sh_ytd
+    description: |
+      Share year-to-date totals. One row per share per tax year.
+      DIVIDEND is the YTD dividend amount for Cost of Funds (IDL-25-24.1).
+    columns:
+      - name: sh_ytd_serial
+        tests: [unique, not_null]
+      - name: share_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__share')
+                field: share_serial
+
+  - name: stg_keystone__app_channel
+    description: |
+      Application channel lookup (~5 rows). Maps to Physical Branch,
+      Member Connect, Online, Indirect, Mobile. Used for IDL-25-25.
+    columns:
+      - name: app_channel_serial
+        tests: [unique, not_null]
+
+  # ── Debt Protection ─────────────────────────────────────────────────────
+
+  - name: stg_keystone__ln_life_insurance
+    description: Life insurance product lookup. Used for rpt_loan_debt_protection.
+    columns:
+      - name: life_insurance_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__ln_disability_insurance
+    description: Disability insurance product lookup. Used for rpt_loan_debt_protection.
+    columns:
+      - name: disability_insurance_serial
+        tests: [unique, not_null]
+
+  - name: stg_keystone__fm_action
+    description: |
+      File maintenance action audit log. One row per change event on any Keystone record.
+      Used to identify debt protection added after loan origination (operation='U',
+      table_name='LOAN') and to verify opening deposits in new money identification.
+    columns:
+      - name: fm_action_serial
+        tests: [unique, not_null]
+      - name: transaction_serial
+        tests: [not_null]
+
+  - name: stg_keystone__fm_field
+    description: |
+      File maintenance field detail. One row per column changed within an FM_ACTION.
+      fm_action_serial links to stg_keystone__fm_action.
+    columns:
+      - name: fm_field_serial
+        tests: [unique, not_null]
+      - name: fm_action_serial
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_keystone__fm_action')
+                field: fm_action_serial

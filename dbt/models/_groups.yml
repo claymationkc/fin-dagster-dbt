@@ -1,0 +1,18 @@
+version: 2
+
+groups:
+  - name: staging
+    owner:
+      name: analytics
+  - name: intermediate
+    owner:
+      name: analytics
+  - name: dimensions
+    owner:
+      name: analytics
+  - name: facts
+    owner:
+      name: analytics
+  - name: reporting
+    owner:
+      name: analytics

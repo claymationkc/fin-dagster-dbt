@@ -1,0 +1,4 @@
+SERIAL,LAST_FM_DATE,PARENT_SERIAL,ORDINAL,TYPE_SERIAL,EXPLANATION
+7001,2025-10-20,6003,0,1,Credit score of 680 is below minimum threshold of 700
+7002,2025-10-20,6003,1,3,Debt-to-income ratio of 48% exceeds maximum of 43%
+7003,2025-11-20,6004,0,2,Income insufficient to support requested payment amount

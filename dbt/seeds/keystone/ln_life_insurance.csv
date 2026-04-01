@@ -1,0 +1,12 @@
+SERIAL,DESCRIPTION,STATUS,CODE,LAST_FM_DATE
+1,Single Life Only,A,SLO,2024-01-01
+2,Joint Life Only,A,JLO,2024-01-01
+3,Joint debt plus life,A,JDL,2024-01-01
+4,Co-Borrower Life Only,A,CLO,2024-01-01
+5,Co-Borrower Debt Protection,A,CDP,2024-01-01
+6,Heloc Co-Borrower Debt Protection,A,HCD,2024-01-01
+7,Heloc Co-Borrower Life Only,A,HCL,2024-01-01
+8,Heloc Joint Debt Protection,A,HJD,2024-01-01
+9,Heloc Joint Life Only,A,HJL,2024-01-01
+10,Heloc Single Debt Protection,A,HSD,2024-01-01
+11,Heloc Single Life Only,A,HSL,2024-01-01

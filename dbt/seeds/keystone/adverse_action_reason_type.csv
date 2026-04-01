@@ -1,0 +1,5 @@
+SERIAL,LAST_FM_DATE,DESCRIPTION,STATUS,HMDA_DENIAL_REASON
+1,2025-01-01,Credit Score Too Low,A,9
+2,2025-01-01,Insufficient Income,A,2
+3,2025-01-01,Debt-to-Income Ratio Too High,A,4
+4,2025-01-01,Incomplete Application,A,7

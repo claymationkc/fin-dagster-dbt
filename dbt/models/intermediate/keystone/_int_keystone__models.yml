@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: int_person_account_summary
+    description: |
+      Per-person account counts, tenure dates, and relationship roles.
+      Combines primary accounts (ACCOUNT.PRIMARY_PERSON_SERIAL) and
+      linked accounts (AC_PERSON_LINK). Ephemeral — not materialized.
+    columns:
+      - name: person_serial
+        tests: [unique, not_null]
+      - name: primary_account_count
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: total_account_count
+        tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= primary_account_count"
+
+  - name: int_user_virtual_branch
+    description: |
+      Virtual branch resolution for the Retail Dashboard (IDL-25-23).
+      Maps usernames to effective branch names:
+        IMS/Narmi → Online, TCI → Indirect Lending,
+        Infuzion/bellatrix → Mortgage, American Way+Parkway → combined.
+      Ephemeral — feeds into rpt_retail_share_activity and rpt_retail_loan_activity.
+    columns:
+      - name: user_serial
+        tests: [unique, not_null]
+      - name: effective_branch_name
+        tests: [not_null]
+
+  - name: int_new_money_openings
+    description: |
+      Identifies the opening deposit transaction for each share.
+      One row per share (deduped by earliest matching monetary record).
+      Ported from analytics.new_money_report_v (data-lake-queries).
+      Ephemeral — feeds into rpt_new_money.
+
+      Simplification: omits FM_ACTION/FM_FIELD verification chain (not yet
+      Airbyte-sourced). Uses new_balance = opening_balance as proxy.
+      See PORTING_NOTES.md for details.
+    columns:
+      - name: share_serial
+        tests: [unique, not_null]
+      - name: new_money_date
+        description: "opening_date for regular shares; original_date for certificates (category='C')"
+        tests: [not_null]
+      - name: new_money_amount
+        description: "monetary.new_balance at the time of opening deposit"
+
+  - name: int_person_share_loan_summary
+    description: |
+      Per-person deposit and loan aggregates.
+      Must traverse PERSON -> ACCOUNT -> SHARE/LOAN — no direct FK exists.
+      Ephemeral — not materialized.
+    columns:
+      - name: person_serial
+        tests: [unique, not_null]
+      - name: max_delinquency_bucket
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Current', '30-59 Days', '60-89 Days', '90-119 Days', '120+ Days']

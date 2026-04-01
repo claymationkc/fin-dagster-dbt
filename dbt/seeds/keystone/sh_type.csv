@@ -1,0 +1,8 @@
+SERIAL,DESCRIPTION,STATUS,CODE,CATEGORY,LAST_FM_DATE
+1,Regular Savings,A,S0,S,2024-01-01
+2,Checking,A,S1,D,2024-01-01
+3,Money Market,A,S2,S,2024-01-01
+4,12-Month Certificate,A,S3,C,2024-01-01
+5,Youth Savings,A,S4,S,2024-01-01
+6,Business Checking,A,S5,D,2024-01-01
+7,High Yield Savings,A,S6,S,2024-01-01
